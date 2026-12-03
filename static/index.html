@@ -1,0 +1,598 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SCADA · Planta Simulada</title>
+<script type="importmap">
+{ "imports": { "three": "/static/vendor/three.module.min.js", "three/addons/": "/static/vendor/addons/" } }
+</script>
+<style>
+  :root {
+    --bg:#0e1318; --panel:#161d25; --panel2:#1c2530; --line:#2a3644; --txt:#d8e1ea; --mut:#8294a7;
+    --ok:#2ecc71; --warn:#f5a623; --crit:#ff4d4f; --off:#6b7785; --water:#3a8fd9; --accent:#4aa3ff;
+  }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--txt); font:14px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; }
+  header { display:flex; align-items:center; gap:16px; padding:10px 18px; background:var(--panel); border-bottom:1px solid var(--line); flex-wrap:wrap; }
+  header h1 { font-size:16px; margin:0; letter-spacing:.5px; }
+  header h1 small { color:var(--mut); font-weight:400; margin-left:8px; }
+  .spacer { flex:1; }
+  .dot { width:10px; height:10px; border-radius:50%; background:var(--off); display:inline-block; margin-right:6px; }
+  .dot.ok { background:var(--ok); } .dot.err { background:var(--crit); }
+  .badge { padding:3px 10px; border-radius:12px; font-size:12px; font-weight:600; }
+  .badge.crit { background:var(--crit); color:#fff; } .badge.warn { background:var(--warn); color:#222; } .badge.none { background:var(--panel2); color:var(--mut); }
+  .badge.blink { animation:blink 1s steps(2,start) infinite; }
+  @keyframes blink { to { opacity:.35; } }
+  input, select, textarea, button { font:inherit; color:var(--txt); background:var(--panel2); border:1px solid var(--line); border-radius:6px; padding:6px 10px; }
+  input:focus, select:focus, textarea:focus { outline:1px solid var(--accent); }
+  button { cursor:pointer; } button:hover { border-color:var(--accent); }
+  button.primary { background:var(--accent); color:#06121f; border-color:var(--accent); font-weight:600; }
+  button.ok { background:#1d4d33; border-color:var(--ok); } button.danger { background:#5a2124; border-color:var(--crit); }
+  nav { display:flex; gap:4px; padding:8px 18px 0; background:var(--panel); }
+  nav button { border-radius:6px 6px 0 0; border-bottom:none; background:transparent; color:var(--mut); }
+  nav button.active { background:var(--bg); color:var(--txt); border-color:var(--line); }
+  main { padding:16px 18px 40px; max-width:1300px; margin:0 auto; }
+  section { display:none; } section.active { display:block; }
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:12px; margin-bottom:16px; }
+  .card h2 { font-size:13px; text-transform:uppercase; letter-spacing:.8px; color:var(--mut); margin:0 0 10px; font-weight:600; }
+  .row { display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
+
+  /* sinótico */
+  #mimic { width:100%; height:auto; display:block; background:#0b1116; border-radius:8px; }
+  #mimic text { font-family:system-ui,sans-serif; fill:#d8e1ea; }
+  .pipe { stroke:#33414f; stroke-width:10; fill:none; stroke-linecap:butt; }
+  .flow { stroke:#3a8fd9; stroke-width:6; fill:none; stroke-dasharray:14 10; opacity:0; animation:flow .6s linear infinite; }
+  .flow.on { opacity:1; }
+  @keyframes flow { to { stroke-dashoffset:-24; } }
+  .eq { cursor:pointer; }
+  .eq:hover .body { stroke:#fff; }
+  .eq .body { stroke:#0b1116; stroke-width:2; transition:fill .3s; }
+  .eq.LIGADA .body, .eq.ABERTA .body { fill:#2ecc71; }
+  .eq.DESLIGADA .body, .eq.FECHADA .body { fill:#56626f; }
+  .eq.FALHA .body { fill:#ff4d4f; animation:blink 1s steps(2,start) infinite; }
+  .eq .rot { transform-origin:center; transform-box:fill-box; }
+  .eq.LIGADA .rot { animation:spin 1.2s linear infinite; }
+  @keyframes spin { to { transform:rotate(360deg); } }
+  .tank-wall { fill:#10181f; stroke:#6b7f93; stroke-width:4; }
+  .tank-level { fill:#2a74b8; transition:y .5s, height .5s; }
+  .inst rect { fill:#121a22; stroke:#4a5b6c; stroke-width:2; transition:stroke .3s, fill .3s; }
+  .inst.L rect, .inst.H rect { stroke:#f5a623; fill:#2b2112; }
+  .inst.LL rect, .inst.HH rect { stroke:#ff4d4f; fill:#331517; animation:blink 1s steps(2,start) infinite; }
+  .inst .tg { font-size:11px; fill:#8294a7 !important; }
+  .inst .vl { font-size:17px; font-weight:700; }
+  .lbl { font-size:12px; fill:#8294a7 !important; }
+  .hint { color:var(--mut); font-size:12px; margin-top:6px; }
+
+
+  /* ---- cena 3D ---- */
+  .seg { display:inline-flex; } .seg button { border-radius:0; } .seg button:first-child { border-radius:6px 0 0 6px; } .seg button:last-child { border-radius:0 6px 6px 0; }
+  .seg button.active { background:var(--accent); color:#06121f; border-color:var(--accent); font-weight:600; }
+  #cena3d { position:relative; width:100%; height:clamp(440px, 64vh, 760px); border-radius:8px; overflow:hidden;
+            background:radial-gradient(ellipse at 50% 30%, #16222d 0%, #0b1116 70%); touch-action:none; }
+  #cena3d:fullscreen { height:100vh; border-radius:0; }
+  #cena3d .hud { position:absolute; top:10px; left:10px; z-index:5; display:flex; gap:6px; flex-wrap:wrap; align-items:center; }
+  #cena3d .hud button { background:rgba(22,29,37,.85); backdrop-filter:blur(4px); padding:4px 10px; font-size:12px; }
+  #cena3d .hud label { margin:0; display:flex; gap:5px; align-items:center; background:rgba(22,29,37,.85); padding:4px 10px; border:1px solid var(--line); border-radius:6px; font-size:12px; color:var(--txt); }
+  #cena3d .hud-dir { position:absolute; top:10px; right:10px; z-index:5; }
+  #cena3d .hud-dir button { background:rgba(22,29,37,.85); padding:4px 10px; font-size:12px; }
+  #tip3d { position:absolute; z-index:6; display:none; pointer-events:none; background:rgba(10,16,22,.92); border:1px solid var(--accent); padding:4px 9px; border-radius:6px; font-size:12px; white-space:nowrap; }
+  .lbl3d { background:rgba(15,22,29,.88); border:1px solid #4a5b6c; border-radius:6px; padding:2px 8px; text-align:center; color:#d8e1ea;
+           font:12px/1.25 system-ui,sans-serif; display:flex; flex-direction:column; transform:translateY(-6px); white-space:nowrap; }
+  .lbl3d .t { color:#8294a7; font-size:10.5px; } .lbl3d .v { font-weight:700; font-size:14px; }
+  .lbl3d.eq3d .v { font-size:11px; letter-spacing:.4px; }
+  .lbl3d.eq3d.s-LIGADA, .lbl3d.eq3d.s-ABERTA { border-color:#2ecc71; } .lbl3d.eq3d.s-LIGADA .v, .lbl3d.eq3d.s-ABERTA .v { color:#2ecc71; }
+  .lbl3d.eq3d.s-FALHA { border-color:#ff4d4f; animation:blink 1s steps(2,start) infinite; } .lbl3d.eq3d.s-FALHA .v { color:#ff4d4f; }
+  .lbl3d.tank3d .t { font-size:12px; color:#d8e1ea; font-weight:600; } .lbl3d.tank3d .v { font-size:18px; }
+  .lbl3d.dica3d { background:transparent; border:none; } .lbl3d.dica3d .t { font-size:12px; }
+  .lbl3d.L, .lbl3d.H { border-color:#f5a623; background:rgba(43,33,18,.92); }
+  .lbl3d.LL, .lbl3d.HH { border-color:#ff4d4f; background:rgba(51,21,23,.94); animation:blink 1s steps(2,start) infinite; }
+
+  /* tendências */
+  .trends { display:grid; grid-template-columns:repeat(auto-fit,minmax(380px,1fr)); gap:12px; }
+  .trend { background:var(--panel2); border:1px solid var(--line); border-radius:8px; padding:8px; }
+  .trend .t { display:flex; justify-content:space-between; font-size:12px; color:var(--mut); margin-bottom:4px; }
+  .trend .t b { color:var(--txt); }
+  canvas { width:100%; height:150px; display:block; }
+
+  /* tabelas */
+  table { width:100%; border-collapse:collapse; }
+  th, td { text-align:left; padding:6px 8px; border-bottom:1px solid var(--line); vertical-align:top; }
+  th { color:var(--mut); font-size:12px; text-transform:uppercase; letter-spacing:.5px; }
+  tr.unack td { background:#1d1f12; }
+  .sev { padding:1px 8px; border-radius:10px; font-size:11px; font-weight:700; }
+  .sev.INFO { background:#24415f; } .sev.AVISO { background:var(--warn); color:#222; } .sev.CRITICO { background:var(--crit); color:#fff; }
+  .st { padding:1px 8px; border-radius:10px; font-size:11px; font-weight:700; background:var(--panel2); }
+  .st.ABERTA { background:#5a2124; } .st.EM_ANDAMENTO { background:#5a4416; } .st.ENCERRADA { background:#1d4d33; }
+  .grid2 { display:grid; grid-template-columns:340px 1fr; gap:16px; align-items:start; }
+  @media (max-width:900px) { .grid2 { grid-template-columns:1fr; } }
+  label { display:block; font-size:12px; color:var(--mut); margin:8px 0 3px; }
+  .form input, .form select, .form textarea { width:100%; }
+
+  dialog { background:var(--panel); color:var(--txt); border:1px solid var(--line); border-radius:12px; min-width:300px; padding:18px; }
+  dialog::backdrop { background:rgba(0,0,0,.6); }
+  dialog h3 { margin:0 0 4px; } dialog p { color:var(--mut); margin:0 0 14px; }
+  dialog .row button { flex:1; padding:10px; }
+  #toast { position:fixed; right:18px; bottom:18px; display:flex; flex-direction:column; gap:8px; z-index:99; }
+  .toast { padding:10px 14px; border-radius:8px; background:var(--panel2); border-left:4px solid var(--accent); box-shadow:0 4px 14px rgba(0,0,0,.4); max-width:380px; }
+  .toast.ok { border-color:var(--ok); } .toast.err { border-color:var(--crit); }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>⚙ SCADA <small>Planta simulada · Tanque TQ-01</small></h1>
+  <span class="spacer"></span>
+  <span id="alarmBadge" class="badge none">Sem alarmes pendentes</span>
+  <label style="margin:0">Operador</label>
+  <input id="operador" value="operador" style="width:130px" maxlength="60">
+  <span id="clock" style="color:var(--mut);font-variant-numeric:tabular-nums"></span>
+  <span><span id="conn" class="dot"></span><span id="connTxt" style="color:var(--mut)">conectando…</span></span>
+</header>
+<nav id="tabs">
+  <button data-tab="sinotico" class="active">Sinótico</button>
+  <button data-tab="alarmes">Alarmes &amp; Log</button>
+  <button data-tab="ocorrencias">Ocorrências</button>
+</nav>
+
+<main>
+<!-- ===================== SINÓTICO ===================== -->
+<section id="sinotico" class="active">
+  <div class="card">
+    <div class="row" style="margin-bottom:10px">
+      <h2 style="margin:0">Processo</h2><span class="spacer"></span>
+      <div class="seg"><button id="bt3d" class="active">3D</button><button id="bt2d">2D</button></div>
+    </div>
+    <div id="cena3d">
+      <div class="hud">
+        <button data-vista="geral">Visão geral</button><button data-vista="tanque">Tanque</button>
+        <button data-vista="bombas">Bombas</button><button data-vista="saida">Saída</button><button data-vista="topo">Planta (topo)</button>
+        <label><input type="checkbox" id="auto3d" style="width:auto"> Girar</label>
+      </div>
+      <div class="hud-dir"><button id="fs3d" title="Tela cheia">⛶ Tela cheia</button></div>
+      <div id="tip3d"></div>
+    </div>
+    <div id="vista2d" style="display:none">
+    <svg id="mimic" viewBox="0 0 960 465" xmlns="http://www.w3.org/2000/svg">
+      <!-- tubulações (base) -->
+      <g class="pipes">
+        <path class="pipe" d="M20 90 H250"/>
+        <path class="pipe" d="M390 320 H480"/>
+        <path class="pipe" d="M480 250 V390"/>
+        <path class="pipe" d="M480 250 H535"/>
+        <path class="pipe" d="M480 390 H535"/>
+        <path class="pipe" d="M591 250 H660"/>
+        <path class="pipe" d="M591 390 H660"/>
+        <path class="pipe" d="M660 250 V390"/>
+        <path class="pipe" d="M660 320 H940"/>
+      </g>
+
+      <!-- tanque -->
+      <rect class="tank-wall" x="250" y="40" width="140" height="300" rx="6"/>
+      <rect id="tankLevel" class="tank-level" x="252" y="160" width="136" height="178"/>
+      <line x1="250" y1="85" x2="390" y2="85" stroke="#f5a623" stroke-width="1.5" stroke-dasharray="5 4" opacity=".6"/>
+      <line x1="250" y1="265" x2="390" y2="265" stroke="#f5a623" stroke-width="1.5" stroke-dasharray="5 4" opacity=".6"/>
+      <text class="lbl" x="253" y="80" style="font-size:10px">H 85%</text>
+      <text class="lbl" x="253" y="278" style="font-size:10px">L 25%</text>
+      <text id="tankPct" x="320" y="205" text-anchor="middle" style="font-size:26px;font-weight:700;fill:#fff" >--</text>
+      <text class="lbl" x="320" y="28" text-anchor="middle">TQ-01</text>
+
+      <!-- animação de fluxo (sobre as tubulações) -->
+      <g>
+        <path id="f_in"   class="flow" d="M20 90 H250"/>
+        <path id="f_out"  class="flow" d="M390 320 H480"/>
+        <path id="f_man1" class="flow" d="M480 320 V250"/>
+        <path id="f_man2" class="flow" d="M480 320 V390"/>
+        <path id="f_p1i"  class="flow" d="M480 250 H535"/>
+        <path id="f_p2i"  class="flow" d="M480 390 H535"/>
+        <path id="f_p1o"  class="flow" d="M591 250 H660"/>
+        <path id="f_p2o"  class="flow" d="M591 390 H660"/>
+        <path id="f_mo1"  class="flow" d="M660 250 V320"/>
+        <path id="f_mo2"  class="flow" d="M660 390 V320"/>
+        <path id="f_end"  class="flow" d="M660 320 H940"/>
+      </g>
+
+      <!-- válvulas -->
+      <g class="eq" data-tag="XV-101" transform="translate(150 90)">
+        <line x1="0" y1="0" x2="0" y2="-26" stroke="#8294a7" stroke-width="3"/>
+        <rect x="-10" y="-34" width="20" height="9" fill="#8294a7"/>
+        <path class="body" d="M-26 -17 L0 0 L-26 17 Z M26 -17 L0 0 L26 17 Z"/>
+        <text class="lbl" y="38" text-anchor="middle">XV-101</text>
+        <text class="lbl st-txt" y="52" text-anchor="middle" style="font-size:11px">--</text>
+      </g>
+      <g class="eq" data-tag="XV-102" transform="translate(790 320)">
+        <line x1="0" y1="0" x2="0" y2="-26" stroke="#8294a7" stroke-width="3"/>
+        <rect x="-10" y="-34" width="20" height="9" fill="#8294a7"/>
+        <path class="body" d="M-26 -17 L0 0 L-26 17 Z M26 -17 L0 0 L26 17 Z"/>
+        <text class="lbl" y="38" text-anchor="middle">XV-102</text>
+        <text class="lbl st-txt" y="52" text-anchor="middle" style="font-size:11px">--</text>
+      </g>
+
+      <!-- bombas -->
+      <g class="eq" data-tag="P-101" transform="translate(563 250)">
+        <circle class="body" r="28"/>
+        <g class="rot"><path d="M0 -17 L15 9 L-15 9 Z" fill="#0b1116"/></g>
+        <text class="lbl" y="-38" text-anchor="middle">P-101</text>
+        <text class="lbl st-txt" y="48" text-anchor="middle" style="font-size:11px">--</text>
+      </g>
+      <g class="eq" data-tag="P-102" transform="translate(563 390)">
+        <circle class="body" r="28"/>
+        <g class="rot"><path d="M0 -17 L15 9 L-15 9 Z" fill="#0b1116"/></g>
+        <text class="lbl" y="-38" text-anchor="middle">P-102</text>
+        <text class="lbl st-txt" y="48" text-anchor="middle" style="font-size:11px">--</text>
+      </g>
+
+      <!-- instrumentos -->
+      <g>
+        <line x1="390" y1="68" x2="410" y2="68" stroke="#4a5b6c" stroke-width="2"/>
+        <line x1="390" y1="163" x2="410" y2="163" stroke="#4a5b6c" stroke-width="2"/>
+        <line x1="720" y1="246" x2="720" y2="318" stroke="#4a5b6c" stroke-width="2"/>
+        <line x1="878" y1="246" x2="878" y2="318" stroke="#4a5b6c" stroke-width="2"/>
+      </g>
+      <g class="inst" data-tag="LT-101" transform="translate(410 45)">
+        <rect width="96" height="46" rx="6"/><text class="tg" x="48" y="15" text-anchor="middle">LT-101 · Nível</text>
+        <text class="vl" x="48" y="37" text-anchor="middle">--</text></g>
+      <g class="inst" data-tag="TT-101" transform="translate(410 140)">
+        <rect width="96" height="46" rx="6"/><text class="tg" x="48" y="15" text-anchor="middle">TT-101 · Temp.</text>
+        <text class="vl" x="48" y="37" text-anchor="middle">--</text></g>
+      <g class="inst" data-tag="PT-101" transform="translate(672 200)">
+        <rect width="96" height="46" rx="6"/><text class="tg" x="48" y="15" text-anchor="middle">PT-101 · Pressão</text>
+        <text class="vl" x="48" y="37" text-anchor="middle">--</text></g>
+      <g class="inst" data-tag="FT-101" transform="translate(830 200)">
+        <rect width="96" height="46" rx="6"/><text class="tg" x="48" y="15" text-anchor="middle">FT-101 · Vazão</text>
+        <text class="vl" x="48" y="37" text-anchor="middle">--</text></g>
+
+      <text class="lbl" x="20" y="70">Entrada</text>
+      <text class="lbl" x="940" y="345" text-anchor="end">Processo →</text>
+    </svg>
+    </div>
+    <div class="hint" id="hint">3D: arraste para girar · roda do mouse para zoom · botão direito para mover · clique em uma bomba ou válvula para operá-la. Verde = ligada/aberta · cinza = desligada/fechada · vermelho piscante = falha.</div>
+  </div>
+
+  <div class="card">
+    <div class="row" style="margin-bottom:10px">
+      <h2 style="margin:0">Tendências</h2><span class="spacer"></span>
+      <label style="margin:0">Janela</label>
+      <select id="janela">
+        <option value="5">5 min</option><option value="15" selected>15 min</option>
+        <option value="60">1 h</option><option value="360">6 h</option><option value="1440">24 h</option>
+      </select>
+    </div>
+    <div class="trends" id="trends"></div>
+  </div>
+</section>
+
+<!-- ===================== ALARMES ===================== -->
+<section id="alarmes">
+  <div class="card">
+    <div class="row" style="margin-bottom:10px">
+      <h2 style="margin:0">Log de eventos</h2><span class="spacer"></span>
+      <select id="fSev">
+        <option value="alarmes">Alarmes e avisos</option>
+        <option value="criticos">Somente críticos</option>
+        <option value="pendentes">Não reconhecidos</option>
+        <option value="todos">Todos (incl. info)</option>
+      </select>
+      <select id="fHoras">
+        <option value="1">1 h</option><option value="6">6 h</option><option value="24" selected>24 h</option><option value="168">7 dias</option>
+      </select>
+      <button id="btnAckAll">Reconhecer todos</button>
+    </div>
+    <div style="overflow-x:auto">
+      <table><thead><tr><th>Data/hora</th><th>Sev.</th><th>Tag</th><th>Código</th><th>Mensagem</th><th>Reconhecimento</th></tr></thead>
+      <tbody id="tbEventos"></tbody></table>
+    </div>
+  </div>
+</section>
+
+<!-- ===================== OCORRÊNCIAS ===================== -->
+<section id="ocorrencias">
+  <div class="grid2">
+    <div class="card form">
+      <h2>Nova ocorrência</h2>
+      <label>Turno</label>
+      <select id="ocTurno"><option value="">—</option><option>A</option><option>B</option><option>C</option></select>
+      <label>Categoria</label>
+      <select id="ocCat"><option>OPERACAO</option><option>MANUTENCAO</option><option>SEGURANCA</option><option>QUALIDADE</option><option>OUTRO</option></select>
+      <label>Equipamento / sensor</label>
+      <select id="ocTag"><option value="">(nenhum)</option></select>
+      <label>Descrição</label>
+      <textarea id="ocDesc" rows="5" placeholder="Descreva o que foi observado…"></textarea>
+      <div style="margin-top:12px"><button class="primary" id="btnOc" style="width:100%">Registrar ocorrência</button></div>
+      <div class="hint">O operador registrado é o informado no topo da página.</div>
+    </div>
+    <div class="card">
+      <div class="row" style="margin-bottom:10px">
+        <h2 style="margin:0">Registro de ocorrências</h2><span class="spacer"></span>
+        <label style="margin:0;display:flex;gap:6px;align-items:center"><input type="checkbox" id="ocAbertas" style="width:auto"> só em aberto</label>
+      </div>
+      <div style="overflow-x:auto">
+        <table><thead><tr><th>#</th><th>Data/hora</th><th>Operador</th><th>Turno</th><th>Categoria</th><th>Tag</th><th>Descrição</th><th>Status</th><th></th></tr></thead>
+        <tbody id="tbOc"></tbody></table>
+      </div>
+    </div>
+  </div>
+</section>
+</main>
+
+<!-- diálogo de operação de equipamento -->
+<dialog id="dlg">
+  <h3 id="dlgTitulo">—</h3><p id="dlgSub">—</p>
+  <div class="row" id="dlgBtns"></div>
+  <div class="row" style="margin-top:10px"><button id="dlgFechar" style="flex:1">Fechar</button></div>
+</dialog>
+<div id="toast"></div>
+
+<script>
+const $  = s => document.querySelector(s);
+const $$ = s => [...document.querySelectorAll(s)];
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const fmtDT = iso => iso ? new Date(iso).toLocaleString('pt-BR') : '';
+const operador = () => ($('#operador').value.trim() || 'operador');
+
+$('#operador').value = localStorage.getItem('operador') || 'operador';
+$('#operador').addEventListener('change', () => localStorage.setItem('operador', operador()));
+
+async function api(path, opts = {}) {
+  if (opts.body && typeof opts.body !== 'string') {
+    opts.body = JSON.stringify(opts.body);
+    opts.headers = {'Content-Type': 'application/json'};
+  }
+  const r = await fetch(path, opts);
+  if (!r.ok) {
+    let d = r.statusText;
+    try { const j = await r.json(); d = typeof j.detail === 'string' ? j.detail : JSON.stringify(j.detail); } catch {}
+    throw new Error(d);
+  }
+  return r.json();
+}
+
+function toast(msg, kind = '') {
+  const el = document.createElement('div');
+  el.className = 'toast ' + kind; el.textContent = msg;
+  $('#toast').appendChild(el);
+  setTimeout(() => el.remove(), 5000);
+}
+
+/* ---------------- abas ---------------- */
+let tabAtual = 'sinotico';
+$$('#tabs button').forEach(b => b.onclick = () => {
+  tabAtual = b.dataset.tab;
+  $$('#tabs button').forEach(x => x.classList.toggle('active', x === b));
+  $$('section').forEach(s => s.classList.toggle('active', s.id === tabAtual));
+  refreshAba();
+});
+function refreshAba() {
+  if (tabAtual === 'sinotico') carregarTendencias();
+  if (tabAtual === 'alarmes') carregarEventos();
+  if (tabAtual === 'ocorrencias') carregarOcorrencias();
+}
+
+/* ---------------- estado / sinótico ---------------- */
+let estado = null;
+const eqMap = () => Object.fromEntries(estado.equipamentos.map(e => [e.tag, e]));
+const snMap = () => Object.fromEntries(estado.sensores.map(s => [s.tag, s]));
+
+function setFlow(id, on) { $('#' + id).classList.toggle('on', !!on); }
+
+function render() {
+  const eq = eqMap(), sn = snMap();
+
+  // equipamentos
+  $$('.eq').forEach(g => {
+    const e = eq[g.dataset.tag]; if (!e) return;
+    g.setAttribute('class', 'eq ' + e.estado);
+    g.querySelector('.st-txt').textContent = e.estado;
+  });
+
+  // instrumentos
+  $$('.inst').forEach(g => {
+    const s = sn[g.dataset.tag]; if (!s) return;
+    g.setAttribute('class', 'inst ' + (s.estado_alarme === 'NORMAL' ? '' : s.estado_alarme));
+    const v = s.valor_atual;
+    g.querySelector('.vl').textContent = v == null ? '--' : `${v.toFixed(s.unidade === 'm3/h' ? 0 : 1)} ${s.unidade}`;
+  });
+
+  // tanque
+  const lvl = sn['LT-101']?.valor_atual ?? 0;
+  const h = Math.max(0, Math.min(100, lvl)) * 2.98;
+  $('#tankLevel').setAttribute('y', 338 - h);
+  $('#tankLevel').setAttribute('height', h);
+  $('#tankPct').textContent = lvl.toFixed(1) + '%';
+
+  // fluxo animado
+  const p1 = eq['P-101'].estado === 'LIGADA', p2 = eq['P-102'].estado === 'LIGADA';
+  const xin = eq['XV-101'].estado === 'ABERTA', xout = eq['XV-102'].estado === 'ABERTA';
+  const any = p1 || p2;
+  setFlow('f_in', xin && lvl < 99.5);
+  setFlow('f_out', any); setFlow('f_man1', p1); setFlow('f_man2', p2);
+  setFlow('f_p1i', p1); setFlow('f_p2i', p2);
+  setFlow('f_p1o', p1 && xout); setFlow('f_p2o', p2 && xout);
+  setFlow('f_mo1', p1 && xout); setFlow('f_mo2', p2 && xout);
+  setFlow('f_end', any && xout);
+
+  // alarmes pendentes
+  const n = estado.alarmes_nao_reconhecidos, b = $('#alarmBadge');
+  if (n.CRITICO) { b.className = 'badge crit blink'; b.textContent = `${n.CRITICO} crítico(s)` + (n.AVISO ? ` · ${n.AVISO} aviso(s)` : '') + ' não reconhecido(s)'; }
+  else if (n.AVISO) { b.className = 'badge warn'; b.textContent = `${n.AVISO} aviso(s) não reconhecido(s)`; }
+  else { b.className = 'badge none'; b.textContent = 'Sem alarmes pendentes'; }
+
+  $('#conn').className = 'dot ' + (estado.simulador_ativo ? 'ok' : 'err');
+  $('#connTxt').textContent = estado.simulador_ativo ? 'simulador ativo' : 'simulador parado';
+}
+
+async function tickEstado() {
+  try { estado = await api('/api/estado'); window.__estado = estado; render(); }
+  catch { $('#conn').className = 'dot err'; $('#connTxt').textContent = 'sem conexão com a API'; }
+}
+
+/* ---------------- alternador 3D / 2D ---------------- */
+function mostrarVista(v3d) {
+  $('#cena3d').style.display = v3d ? '' : 'none';
+  $('#vista2d').style.display = v3d ? 'none' : '';
+  $('#bt3d').classList.toggle('active', v3d); $('#bt2d').classList.toggle('active', !v3d);
+  localStorage.setItem('vista', v3d ? '3d' : '2d');
+}
+$('#bt3d').onclick = () => mostrarVista(true);
+$('#bt2d').onclick = () => mostrarVista(false);
+window.__mostrar2D = (msg) => { mostrarVista(false); if (msg) toast(msg, 'err'); };
+if (localStorage.getItem('vista') === '2d') mostrarVista(false);
+
+/* ---------------- operação de equipamentos ---------------- */
+$$('.eq').forEach(g => g.onclick = () => abrirDialogo(g.dataset.tag));
+$('#dlgFechar').onclick = () => $('#dlg').close();
+
+function abrirDialogo(tag) {
+  if (!estado) return;
+  const e = eqMap()[tag];
+  $('#dlgTitulo').textContent = `${tag} — ${e.descricao}`;
+  $('#dlgSub').textContent = `Estado atual: ${e.estado}`;
+  const box = $('#dlgBtns'); box.innerHTML = '';
+  const add = (txt, cls, fn) => { const b = document.createElement('button'); b.textContent = txt; b.className = cls; b.onclick = fn; box.appendChild(b); };
+  const cmd = c => async () => { $('#dlg').close(); await enviarComando(tag, c); };
+  if (e.tipo === 'BOMBA') {
+    add('Ligar', 'ok', cmd('LIGAR')); add('Desligar', 'danger', cmd('DESLIGAR'));
+    if (e.estado === 'FALHA') add('Resetar falha', '', cmd('RESETAR'));
+    else add('Simular falha', '', async () => { $('#dlg').close(); try { await api('/api/simulacao/falha', {method:'POST', body:{equipamento:tag}}); toast(`Falha injetada em ${tag}`, 'err'); } catch (x) { toast(x.message, 'err'); } });
+  } else {
+    add('Abrir', 'ok', cmd('ABRIR')); add('Fechar', 'danger', cmd('FECHAR'));
+  }
+  $('#dlg').showModal();
+}
+
+async function enviarComando(tag, comando) {
+  try {
+    const r = await api('/api/comandos', {method:'POST', body:{equipamento:tag, comando, operador:operador()}});
+    if (r.status === 'EXECUTADO') toast(`${tag}: ${comando} → ${r.resultado}`, 'ok');
+    else if (r.status === 'REJEITADO') toast(`${tag}: ${comando} REJEITADO — ${r.resultado}`, 'err');
+    else toast(`${tag}: ${comando} aguardando execução…`);
+    tickEstado();
+  } catch (x) { toast(x.message, 'err'); }
+}
+
+/* ---------------- tendências (canvas próprio, sem bibliotecas) ---------------- */
+const TAGS = ['LT-101', 'PT-101', 'FT-101', 'TT-101'];
+$('#trends').innerHTML = TAGS.map(t => `<div class="trend"><div class="t"><span><b>${t}</b> <span id="tn_${t}"></span></span><span id="tv_${t}"></span></div><canvas id="cv_${t}"></canvas></div>`).join('');
+
+async function carregarTendencias() {
+  const min = $('#janela').value;
+  await Promise.all(TAGS.map(async t => {
+    try { desenhar(t, await api(`/api/historico/${t}?minutos=${min}`), +min); } catch {}
+  }));
+}
+$('#janela').onchange = carregarTendencias;
+
+function desenhar(tag, pts, minutos) {
+  const s = estado ? snMap()[tag] : null;
+  $('#tn_' + tag).textContent = s ? `· ${s.descricao} (${s.unidade})` : '';
+  $('#tv_' + tag).textContent = pts.length ? `atual ${pts[pts.length - 1].valor.toFixed(1)}` : 'sem dados';
+  const cv = $('#cv_' + tag), dpr = window.devicePixelRatio || 1;
+  const W = cv.clientWidth, H = cv.clientHeight;
+  cv.width = W * dpr; cv.height = H * dpr;
+  const c = cv.getContext('2d'); c.scale(dpr, dpr); c.clearRect(0, 0, W, H);
+  const L = 38, R = 8, T = 8, B = 18, pw = W - L - R, ph = H - T - B;
+  if (!pts.length) return;
+
+  const vals = pts.map(p => p.valor);
+  let lo = Math.min(...vals), hi = Math.max(...vals);
+  const lims = s ? [s.limite_ll, s.limite_l, s.limite_h, s.limite_hh].filter(v => v != null) : [];
+  if (tag === 'LT-101') { lo = 0; hi = 100; }
+  else {
+    lims.forEach(v => { if (v < hi * 1.6 && v > lo - Math.abs(hi) * 0.6) { lo = Math.min(lo, v); hi = Math.max(hi, v); } });
+    const pad = (hi - lo || 1) * 0.1; lo -= pad; hi += pad; if (tag !== 'TT-101') lo = Math.max(0, lo);
+  }
+  const t0 = new Date(pts[0].ts).getTime(), t1 = Math.max(new Date(pts[pts.length - 1].ts).getTime(), t0 + 1);
+  const X = t => L + (t - t0) / (t1 - t0) * pw, Y = v => T + (1 - (v - lo) / (hi - lo)) * ph;
+
+  c.font = '10px system-ui'; c.fillStyle = '#8294a7'; c.strokeStyle = '#2a3644'; c.lineWidth = 1;
+  for (let i = 0; i <= 4; i++) {
+    const v = lo + (hi - lo) * i / 4, y = Y(v);
+    c.beginPath(); c.moveTo(L, y); c.lineTo(W - R, y); c.stroke();
+    c.textAlign = 'right'; c.fillText(v.toFixed(hi - lo < 10 ? 1 : 0), L - 4, y + 3);
+  }
+  c.textAlign = 'center';
+  for (let i = 0; i <= 3; i++) {
+    const t = t0 + (t1 - t0) * i / 3;
+    c.fillText(new Date(t).toLocaleTimeString('pt-BR', {hour:'2-digit', minute:'2-digit'}), L + pw * i / 3, H - 4);
+  }
+  // limites de alarme
+  const cores = {limite_ll:'#ff4d4f', limite_l:'#f5a623', limite_h:'#f5a623', limite_hh:'#ff4d4f'};
+  c.setLineDash([5, 4]); c.lineWidth = 1;
+  if (s) for (const k in cores) if (s[k] != null && s[k] >= lo && s[k] <= hi) {
+    c.strokeStyle = cores[k]; c.beginPath(); c.moveTo(L, Y(s[k])); c.lineTo(W - R, Y(s[k])); c.stroke();
+  }
+  c.setLineDash([]);
+  // curva
+  c.strokeStyle = '#4aa3ff'; c.lineWidth = 1.8; c.beginPath();
+  pts.forEach((p, i) => { const x = X(new Date(p.ts).getTime()), y = Y(p.valor); i ? c.lineTo(x, y) : c.moveTo(x, y); });
+  c.stroke();
+}
+
+/* ---------------- alarmes / log ---------------- */
+async function carregarEventos() {
+  const f = $('#fSev').value;
+  const q = new URLSearchParams({horas: $('#fHoras').value, limite: 200});
+  if (f === 'alarmes') q.set('apenas_alarmes', true);
+  if (f === 'criticos') q.set('severidade', 'CRITICO');
+  if (f === 'pendentes') q.set('nao_reconhecidos', true);
+  try {
+    const ev = await api('/api/eventos?' + q);
+    $('#tbEventos').innerHTML = ev.length ? ev.map(e => `
+      <tr class="${!e.reconhecido && e.severidade !== 'INFO' ? 'unack' : ''}">
+        <td>${fmtDT(e.ts)}</td><td><span class="sev ${e.severidade}">${e.severidade}</span></td>
+        <td>${esc(e.tag)}</td><td>${esc(e.codigo)}</td><td>${esc(e.mensagem)}</td>
+        <td>${e.severidade === 'INFO' ? '' : e.reconhecido ? esc(e.reconhecido_por) + '<br><small style="color:var(--mut)">' + fmtDT(e.reconhecido_em) + '</small>'
+             : `<button data-ack="${e.id}">Reconhecer</button>`}</td></tr>`).join('')
+      : '<tr><td colspan="6" style="color:var(--mut)">Nenhum evento.</td></tr>';
+    $$('[data-ack]').forEach(b => b.onclick = async () => {
+      await api(`/api/eventos/${b.dataset.ack}/reconhecer`, {method:'POST', body:{operador:operador()}});
+      carregarEventos(); tickEstado();
+    });
+  } catch (x) { toast(x.message, 'err'); }
+}
+$('#fSev').onchange = $('#fHoras').onchange = carregarEventos;
+$('#btnAckAll').onclick = async () => {
+  const r = await api('/api/eventos/reconhecer-todos', {method:'POST', body:{operador:operador()}});
+  toast(`${r.reconhecidos} alarme(s) reconhecido(s)`, 'ok'); carregarEventos(); tickEstado();
+};
+
+/* ---------------- ocorrências ---------------- */
+async function carregarOcorrencias() {
+  try {
+    const rows = await api('/api/ocorrencias?apenas_abertas=' + $('#ocAbertas').checked);
+    $('#tbOc').innerHTML = rows.length ? rows.map(o => `
+      <tr><td>${o.id}</td><td>${fmtDT(o.ts)}</td><td>${esc(o.operador)}</td><td>${esc(o.turno)}</td>
+      <td>${esc(o.categoria)}</td><td>${esc(o.tag)}</td><td>${esc(o.descricao)}</td>
+      <td><span class="st ${o.status}">${o.status.replace('_', ' ')}</span></td>
+      <td style="white-space:nowrap">
+        ${o.status === 'ABERTA' ? `<button data-oc="${o.id}" data-st="EM_ANDAMENTO">Iniciar</button>` : ''}
+        ${o.status !== 'ENCERRADA' ? `<button data-oc="${o.id}" data-st="ENCERRADA">Encerrar</button>` : ''}</td></tr>`).join('')
+      : '<tr><td colspan="9" style="color:var(--mut)">Nenhuma ocorrência.</td></tr>';
+    $$('[data-oc]').forEach(b => b.onclick = async () => {
+      await api(`/api/ocorrencias/${b.dataset.oc}`, {method:'PATCH', body:{status:b.dataset.st}}); carregarOcorrencias();
+    });
+  } catch (x) { toast(x.message, 'err'); }
+}
+$('#ocAbertas').onchange = carregarOcorrencias;
+$('#btnOc').onclick = async () => {
+  const descricao = $('#ocDesc').value.trim();
+  if (descricao.length < 3) return toast('Descreva a ocorrência.', 'err');
+  try {
+    const r = await api('/api/ocorrencias', {method:'POST', body:{
+      operador: operador(), turno: $('#ocTurno').value || null, categoria: $('#ocCat').value,
+      tag: $('#ocTag').value || null, descricao}});
+    toast(`Ocorrência #${r.id} registrada.`, 'ok'); $('#ocDesc').value = ''; carregarOcorrencias();
+  } catch (x) { toast(x.message, 'err'); }
+};
+['P-101','P-102','XV-101','XV-102','LT-101','FT-101','PT-101','TT-101'].forEach(t => $('#ocTag').insertAdjacentHTML('beforeend', `<option>${t}</option>`));
+
+/* ---------------- loops ---------------- */
+setInterval(() => $('#clock').textContent = new Date().toLocaleTimeString('pt-BR'), 1000);
+tickEstado(); setInterval(tickEstado, 1000);
+setInterval(() => { if (tabAtual === 'sinotico') carregarTendencias(); else if (tabAtual === 'alarmes') carregarEventos(); }, 3000);
+window.addEventListener('resize', () => tabAtual === 'sinotico' && carregarTendencias());
+refreshAba();
+</script>
+<script type="module" src="/static/planta3d.js"></script>
+</body>
+</html>
