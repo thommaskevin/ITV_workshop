@@ -43,17 +43,11 @@ Centro de Ensino Superior do Seridó (CERES) – Caicó/RN
 
 ## Sobre o Workshop
 
-O workshop apresenta uma abordagem prática para o desenvolvimento de sistemas agentivos aplicados à indústria, explorando a integração de agentes de inteligência artificial com ambientes de automação e supervisão industrial.
+O workshop apresenta uma abordagem prática para o desenvolvimento de sistemas agentivos aplicados à indústria, explorando a integração de agentes de inteligência artificial com ambientes de automação e supervisão industrial. A proposta consiste em desenvolver uma **arquitetura multiagente** capaz de interagir com diferentes fontes de informação de uma planta industrial, incluindo sistemas de controle, alarmes, registros operacionais (logs) e ocorrências reportadas por supervisores.
 
-A proposta consiste em desenvolver uma **arquitetura multiagente** capaz de interagir com diferentes fontes de informação de uma planta industrial, incluindo sistemas de controle, alarmes, registros operacionais (logs) e ocorrências reportadas por supervisores.
+Serão explorados conceitos de memória, integração de modelos de linguagem locais utilizando Ollama e mecanismos de RAG (*Retrieval-Augmented Generation*) para consulta contextualizada a manuais operacionais, procedimentos técnicos e normas. Além disso, serão abordadas estratégias de comunicação e colaboração entre agentes, integração com ferramentas externas e interfaces conversacionais por meio do Telegram.
 
-Serão explorados conceitos de memória, integração de modelos de linguagem locais utilizando Ollama e mecanismos de RAG (*Retrieval-Augmented Generation*) para consulta contextualizada a manuais operacionais, procedimentos técnicos e normas.
-
-Também serão abordadas estratégias de comunicação e colaboração entre agentes, integração com ferramentas externas e interfaces conversacionais por meio do Telegram.
-
-Ao longo da atividade, os participantes terão contato com a construção de agentes capazes de interpretar solicitações, recuperar conhecimentos técnicos, analisar eventos operacionais, compartilhar informações e fornecer suporte contextualizado à tomada de decisão.
-
-O objetivo é demonstrar o potencial das arquiteturas agentivas na construção de ambientes industriais mais inteligentes, integrados e autônomos.
+Ao longo da atividade, os participantes terão contato com a construção de agentes capazes de interpretar solicitações, recuperar conhecimentos técnicos, analisar eventos operacionais, compartilhar informações e fornecer suporte contextualizado à tomada de decisão. O objetivo é demonstrar o potencial das arquiteturas agentivas na construção de ambientes industriais mais inteligentes, integrados e autônomos.
 
 ## Objetivos
 
