@@ -33,6 +33,7 @@ Centro de Ensino Superior do Seridó (CERES) – Caicó/RN
 
 
 [**Currículo Lattes (CNPq)**](http://lattes.cnpq.br/0630479458408181)
+
 **Contato:** [thommas.flores@ufrn.br](mailto\:thommas.flores@ufrn.br)
 
 ---
