@@ -22,7 +22,7 @@
 ---
 
 
-# Thommas Kevin Flores
+# Thommas Kevin Sales Flores
 
 **Professor Assistente | Departamento de Computação e Tecnologia (DCT)**
 
