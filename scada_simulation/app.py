@@ -15,7 +15,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 import os
 
-import db
+import db as db
 from plant import EQUIPAMENTOS
 from simulador import Simulador
 

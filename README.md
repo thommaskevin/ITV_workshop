@@ -1,122 +1,415 @@
-# SCADA simulado — planta industrial em Python + FastAPI + MySQL (visão 3D interativa)
+ <div align="center">
 
-Simulação de uma planta com sensores, atuadores, log de eventos e registro de ocorrências dos operadores,
-com IHM web em **3D interativo** (Three.js, 100% offline) e API REST. Tudo local, sem Docker.
+  <img src="./figures/logo-vale.png" alt="Instituto Tecnológico Vale" height="100">
+  &nbsp;&nbsp;&nbsp;&nbsp;
+  <img src="./figures/logo-ufrn-ceres.png" alt="UFRN CERES" height="100">
 
-```
-┌────────────────────────── processo Python (uvicorn) ──────────────────────────┐
-│  simulador.py (thread)  ◄── fila_comandos ──  app.py (FastAPI)  ◄── IHM 3D/2D │
-│  plant.py (física)      ──► leituras/logs ──►                    └─ /docs     │
-└───────────────────────────────────┬───────────────────────────────────────────┘
-                                    ▼
-                                  MySQL
-```
+  # Indústria Agentiva
+  ### Projetando Sistemas Inteligentes com Agentes de IA
 
-## A planta
+  **Workshop | Instituto Tecnológico Vale**
 
-```
-[XV-101] → ( TQ-01 ) → [P-101 | P-102] → [XV-102] → processo
- entrada    LT-101       recalque          saída
-            TT-101       FT-101, PT-101
-```
+  Sistemas multiagentes, LLMs locais e integração com ambientes industriais.
 
-| Tag | Tipo | Estados / comandos |
+  [![Python](https://img.shields.io/badge/Python-3.10%2B-blue?logo=python)](https://www.python.org/)
+  [![n8n](https://img.shields.io/badge/Automation-n8n-orange?logo=n8n)](https://n8n.io/)
+  [![Ollama](https://img.shields.io/badge/LLM-Ollama-black?logo=ollama)](https://ollama.com/)
+  [![Telegram](https://img.shields.io/badge/Interface-Telegram-26A5E4?logo=telegram)](https://telegram.org/)
+  [![FastAPI](https://img.shields.io/badge/API-FastAPI-009688?logo=fastapi)](https://fastapi.tiangolo.com/)
+
+</div>
+
+---
+
+
+# Thommas Kevin Flores
+
+**Professor Assistente | Departamento de Computação e Tecnologia (DCT)**
+
+Universidade Federal do Rio Grande do Norte (UFRN)
+Centro de Ensino Superior do Seridó (CERES) – Caicó/RN
+
+
+
+
+[**Currículo Lattes (CNPq)**](http://lattes.cnpq.br/0630479458408181)
+**Contato:** [thommas.flores@ufrn.br](mailto\:thommas.flores@ufrn.br)
+
+---
+
+
+
+## Sobre o Workshop
+
+O workshop apresenta uma abordagem prática para o desenvolvimento de sistemas agentivos aplicados à indústria, explorando a integração de agentes de inteligência artificial com ambientes de automação e supervisão industrial.
+
+A proposta consiste em desenvolver uma **arquitetura multiagente** capaz de interagir com diferentes fontes de informação de uma planta industrial, incluindo sistemas de controle, alarmes, registros operacionais (logs) e ocorrências reportadas por supervisores.
+
+Serão explorados conceitos de memória, integração de modelos de linguagem locais utilizando Ollama e mecanismos de RAG (*Retrieval-Augmented Generation*) para consulta contextualizada a manuais operacionais, procedimentos técnicos e normas.
+
+Também serão abordadas estratégias de comunicação e colaboração entre agentes, integração com ferramentas externas e interfaces conversacionais por meio do Telegram.
+
+Ao longo da atividade, os participantes terão contato com a construção de agentes capazes de interpretar solicitações, recuperar conhecimentos técnicos, analisar eventos operacionais, compartilhar informações e fornecer suporte contextualizado à tomada de decisão.
+
+O objetivo é demonstrar o potencial das arquiteturas agentivas na construção de ambientes industriais mais inteligentes, integrados e autônomos.
+
+## Objetivos
+
+- Compreender os fundamentos de agentes de Inteligência Artificial e arquiteturas multiagentes.
+- Desenvolver agentes especializados para diferentes atividades industriais.
+- Integrar modelos de linguagem locais utilizando Ollama.
+- Construir workflows de automação e orquestração utilizando n8n.
+- Implementar memória e mecanismos de RAG para consulta a documentos técnicos.
+- Integrar agentes a APIs e ferramentas externas.
+- Desenvolver interfaces conversacionais utilizando Telegram.
+- Explorar aplicações de IA para monitoramento, análise de alarmes, ocorrências e suporte à operação industrial.
+
+---
+
+## 1. Planta Industrial Simulada
+
+O projeto utiliza uma planta industrial simulada para demonstrar como agentes de IA podem interagir com informações provenientes de um ambiente de supervisão industrial.
+
+A planta representa um processo composto por tanque, tubulações, válvulas, bombas e instrumentos de medição, permitindo acompanhar variáveis e estados operacionais.
+
+<div align="center">
+  <img src="/figures/scada-synoptic.png" alt="Sinótico tridimensional da planta industrial simulada" width="95%">
+  <p><em>Figura 1. Ambiente de supervisão da planta industrial simulada.</em></p>
+</div>
+
+### Elementos monitorados
+
+| Elemento | Identificação | Informação |
 |---|---|---|
-| P-101, P-102 | Bomba | LIGADA / DESLIGADA / FALHA · `LIGAR` `DESLIGAR` `RESETAR` |
-| XV-101, XV-102 | Válvula | ABERTA / FECHADA · `ABRIR` `FECHAR` |
-| LT-101 | Nível (%) | alarmes LL 10 · L 25 · H 85 · HH 95 |
-| FT-101 | Vazão (m³/h) | — |
-| PT-101 | Pressão (bar) | H 6.5 · HH 8.0 |
-| TT-101 | Temperatura (°C) | H 55 · HH 70 |
+| Tanque | TQ-01 | Nível do tanque |
+| Transmissor de nível | LT-101 | Nível percentual |
+| Transmissor de temperatura | TT-101 | Temperatura |
+| Transmissor de pressão | PT-101 | Pressão |
+| Medidor de vazão | FT-101 | Vazão |
+| Válvulas | XV-101 / XV-102 | Estado operacional |
+| Bomba | P-101 | Estado de funcionamento |
 
-**Intertravamentos** (geram evento CRÍTICO): nível ≤ 10% → desliga bombas · pressão ≥ 8 bar ou
-temperatura ≥ 70 °C → desliga bombas · nível ≥ 95% → fecha XV-101.
-**Comandos rejeitados:** ligar bomba com nível < 15%, com XV-102 fechada ou em FALHA; abrir XV-101 com nível ≥ 95%.
-Há falha aleatória rara de bombas e o botão "Simular falha" na IHM.
+A aplicação disponibiliza informações operacionais que podem ser consultadas pelos agentes por meio de ferramentas HTTP e APIs.
 
-> Demonstração: ligue P-101, depois feche a XV-102 → a pressão sobe, dispara H, HH e o trip das bombas.
+### Funcionalidades do ambiente
 
-## Como rodar
+- Visualização sinótica em 2D e 3D.
+- Monitoramento de variáveis do processo.
+- Consulta ao histórico de informações.
+- Visualização de alarmes e registros operacionais.
+- Registro e acompanhamento de ocorrências.
+- Simulação de condições e eventos operacionais.
 
-Requer Python 3.9+ e um servidor **MySQL 8** (ou MariaDB recente) instalado na máquina.
+---
 
-**1) Instale o MySQL** (se ainda não tiver): Windows — [MySQL Installer](https://dev.mysql.com/downloads/installer/);
-Ubuntu/Debian — `sudo apt install mysql-server`; macOS — `brew install mysql && brew services start mysql`.
+## 2. Arquitetura Multiagente
 
-**2) Crie o banco e o usuário** (uma única vez; ajuste `-u root -p` conforme sua instalação):
+A solução utiliza o **n8n como plataforma de orquestração**, conectando agentes especializados, modelos de linguagem locais, memória, ferramentas externas e a API da planta industrial.
+
+<div align="center">
+  <img src="./figures/multiagent-architecture.png" alt="Arquitetura do sistema multiagente industrial desenvolvido no n8n" width="100%">
+  <p><em>Figura 2. Arquitetura multiagente e integração dos componentes do sistema.</em></p>
+</div>
+
+### Agente Orquestrador
+
+Responsável por interpretar as solicitações, identificar o contexto, selecionar os agentes especializados e organizar as respostas.
+
+### Agentes especializados
+
+| Agente | Responsabilidade |
+|---|---|
+| Monitoramento | Consultar variáveis e estados da planta. |
+| Alarmes | Consultar, interpretar e contextualizar alarmes. |
+| Operação | Consultar informações e apoiar atividades operacionais. |
+| Ocorrências | Registrar, consultar e acompanhar ocorrências. |
+| Simulação | Interagir com funcionalidades do simulador. |
+| Documentos | Consultar manuais, procedimentos e documentos técnicos utilizando RAG. |
+| Web | Recuperar informações externas quando necessário. |
+
+### Componentes transversais
+
+- **Memória:** mantém informações contextuais relevantes para as interações.
+- **LLM:** fornece capacidade de interpretação e geração de respostas.
+- **Tools:** permitem que os agentes interajam com APIs e serviços externos.
+- **RAG:** permite recuperar informações relevantes de documentos técnicos.
+- **Orquestração:** coordena a comunicação e a colaboração entre os agentes.
+
+---
+
+## 3. Tecnologias utilizadas
+
+| Tecnologia | Aplicação |
+|---|---|
+| [n8n](https://n8n.io/) | Construção e orquestração dos workflows multiagentes. |
+| [Ollama](https://ollama.com/) | Execução local de modelos de linguagem. |
+| [Qwen 2.5](https://ollama.com/library/qwen2.5) | Modelo de linguagem local utilizado no ambiente. |
+| [Telegram](https://telegram.org/) | Interface conversacional para interação com o sistema. |
+| [ngrok](https://ngrok.com/) | Exposição controlada do serviço local para recebimento de webhooks. |
+| [Python](https://www.python.org/) | Implementação do ambiente de simulação e serviços auxiliares. |
+| [FastAPI](https://fastapi.tiangolo.com/) | Disponibilização das funcionalidades da planta por meio de API HTTP. |
+| SQL | Persistência e consulta de informações operacionais. |
+
+### Arquitetura de execução
+
+O ambiente foi concebido para execução local, sem necessidade de utilizar Docker.
+
+```text
+                  OPERADOR
+                     |
+                     v
+                  TELEGRAM
+                     |
+                     v
+                   NGROK
+                     |
+                     v
+                 n8n LOCAL
+                     |
+              AGENTE ORQUESTRADOR
+                     |
+       +-------------+-------------+
+       |             |             |
+       v             v             v
+   MONITORAMENTO  ALARMES       OPERAÇÃO
+       |             |             |
+       +-------------+-------------+
+                     |
+              AGENTES ESPECIALIZADOS
+                     |
+          +----------+----------+
+          |                     |
+          v                     v
+      OLLAMA LOCAL          API INDUSTRIAL
+      (LLM LOCAL)           (FASTAPI)
+          |                     |
+          v                     v
+      MODELO LLM          PLANTA SIMULADA
+          |
+          v
+     MEMÓRIA E RAG
+          |
+          v
+     RESPOSTA AO OPERADOR
+```
+
+---
+
+## 4. Fluxo de funcionamento
+
+O sistema utiliza diferentes mecanismos de interação para permitir que os agentes trabalhem de maneira coordenada.
+
+**1. Entrada de informações**
+
+O operador envia uma mensagem pelo Telegram ou o sistema inicia uma execução programada de monitoramento.
+
+**2. Interpretação**
+
+O agente orquestrador recebe a solicitação e utiliza o modelo de linguagem para interpretar a intenção e identificar o contexto.
+
+**3. Seleção dos agentes**
+
+O orquestrador direciona a demanda aos agentes especializados, conforme a natureza da solicitação.
+
+**4. Consulta às ferramentas**
+
+Os agentes utilizam ferramentas HTTP para consultar a API industrial, acessar informações operacionais e recuperar documentos.
+
+**5. Compartilhamento de contexto**
+
+As informações recuperadas são utilizadas para complementar o contexto da análise e apoiar a colaboração entre os agentes.
+
+**6. Resposta**
+
+O sistema consolida os resultados e apresenta uma resposta contextualizada ao operador por meio do Telegram ou da interface de chat.
+
+**7. Monitoramento programado**
+
+Workflows agendados podem executar verificações periódicas, identificar condições anormais e comunicar eventos relevantes.
+
+---
+
+## 5. Instalação e configuração
+
+### Pré-requisitos
+
+- Python 3.10 ou superior.
+- Node.js e npm.
+- Ollama instalado.
+- Conta no Telegram.
+- Conta no ngrok.
+- n8n instalado localmente.
+- Git para gerenciamento do projeto.
+
+### 5.1. Instalar o Ollama
+
+Acesse:
+
+https://ollama.com/download
+
+Após instalar, execute:
 
 ```bash
-mysql -u root -p < criar_banco.sql
+ollama --version
 ```
 
-**3) Rode a aplicação:**
+Baixe o modelo utilizado no workshop:
 
 ```bash
-python -m venv .venv
-source .venv/bin/activate          # Windows: .venv\Scripts\activate
-pip install -r requirements.txt
-uvicorn app:app --port 8000
+ollama pull qwen2.5:14b
 ```
 
-- IHM: http://localhost:8000
-- Documentação interativa da API: http://localhost:8000/docs
+Execute o modelo:
 
-As tabelas são criadas automaticamente na primeira execução (`schema.sql`). Se o MySQL não estiver acessível, a
-aplicação mostra uma mensagem explicando o que verificar.
-
-Variáveis de ambiente (opcionais): `SCADA_DB_HOST` (127.0.0.1), `SCADA_DB_PORT` (3306), `SCADA_DB_USER` (scada),
-`SCADA_DB_PASSWORD` (scada), `SCADA_DB_NAME` (scada), `TICK_S` (passo da simulação, 1 s) e `GRAVAR_A_CADA`
-(ticks entre gravações no histórico, 2 → ~170 mil linhas/dia). **Troque a senha do usuário `scada`** fora de testes.
-
-> Rode **uma única instância** (um worker). Cada instância iniciaria seu próprio simulador no mesmo banco.
-
-## A IHM
-
-- **Planta 3D (padrão):** tanque de vidro com nível real, bombas com ventilador girando, válvulas com volante que
-  gira ao abrir/fechar, manômetro com ponteiro, indicador de nível, medidor de vazão e esferas de fluxo percorrendo a
-  tubulação. Lâmpadas e rótulos mudam por estado; alarmes acendem o tanque (âmbar/vermelho pulsante).
-  - **Arrastar** gira · **roda** dá zoom · **botão direito** move · **clique** em bomba/válvula abre o painel de comando
-  - Botões de vista: Visão geral, Tanque, Bombas, Saída, Planta (topo) · "Girar" (rotação automática) · Tela cheia
-  - O botão **2D** alterna para o diagrama de processo plano (útil em máquinas sem aceleração gráfica; a IHM
-    volta sozinha ao 2D se o navegador não tiver WebGL)
-- **Tendências:** gráficos dos 4 sensores (5 min a 24 h) com as linhas de limite de alarme.
-- **Alarmes & Log:** eventos filtráveis, com reconhecimento individual ou em massa.
-- **Ocorrências:** formulário dos operadores, com ciclo ABERTA → EM ANDAMENTO → ENCERRADA.
-
-O nome do operador no topo é usado em comandos, reconhecimentos e ocorrências.
-A cena 3D usa Three.js r160 (licença MIT), já incluído em `static/vendor/` — não precisa de internet.
-
-## API REST
-
-| Método | Rota | Descrição |
-|---|---|---|
-| GET | `/api/estado` | Equipamentos, sensores e alarmes pendentes |
-| GET | `/api/historico/{tag}?minutos=15` | Série histórica reduzida (~400 pontos) |
-| POST | `/api/comandos` | `{equipamento, comando, operador}` → aguarda e devolve EXECUTADO/REJEITADO |
-| GET | `/api/comandos` | Últimos comandos |
-| GET | `/api/eventos` | Log (`apenas_alarmes`, `severidade`, `nao_reconhecidos`, `horas`, `limite`) |
-| POST | `/api/eventos/{id}/reconhecer` · `/api/eventos/reconhecer-todos` | Reconhecimento |
-| GET/POST | `/api/ocorrencias` | Listar / registrar |
-| PATCH | `/api/ocorrencias/{id}` | Alterar status |
-| POST | `/api/simulacao/falha` | Injeta falha em bomba |
-
-## Banco de dados (MySQL, InnoDB, datas em UTC)
-
-`equipamentos`, `sensores`, `leituras_sensores` (histórico), `fila_comandos`, `log_eventos`, `ocorrencias` e as views
-`v_estado_planta` e `v_leituras_horarias`. Os comandos passam sempre pela tabela `fila_comandos` (a API insere, o
-simulador executa e grava o resultado). Para integrar um agente externo no futuro (n8n, por exemplo), o caminho mais
-simples é a API REST acima ou o acesso direto às tabelas/views com um usuário MySQL de permissões restritas.
-
-## Estrutura
-
+```bash
+ollama run qwen2.5:14b
 ```
-app.py              FastAPI (rotas + serve a IHM)
-simulador.py        thread do loop SCADA
-plant.py            modelo físico, intertravamentos e alarmes
-db.py               acesso ao MySQL (PyMySQL)
-schema.sql          tabelas e views
-criar_banco.sql     cria banco e usuário (rodar uma vez como root)
-static/index.html   IHM (abas, tendências, alarmes, ocorrências)
-static/planta3d.js  cena 3D (Three.js)
-static/vendor/      Three.js, OrbitControls, CSS2DRenderer (offline)
+
+O serviço local do Ollama disponibiliza sua API, por padrão, em:
+
+```text
+http://localhost:11434
 ```
+
+### 5.2. Instalar o n8n localmente
+
+Com Node.js e npm instalados:
+
+```bash
+npm install -g n8n
+```
+
+Inicie o n8n:
+
+```bash
+n8n start
+```
+
+A interface estará disponível em:
+
+```text
+http://localhost:5678
+```
+
+### 5.3. Configurar o ngrok
+
+Acesse:
+
+https://ngrok.com/
+
+Crie uma conta e obtenha seu Authtoken no painel de configuração.
+
+Configure a autenticação:
+
+```bash
+ngrok config add-authtoken SEU_AUTHTOKEN
+```
+
+Exponha o serviço local do n8n:
+
+```bash
+ngrok http 5678
+```
+
+Utilize o endereço HTTPS gerado para configurar os webhooks do Telegram.
+
+**Importante:** o endereço gratuito do ngrok pode mudar quando uma nova sessão é iniciada. Nesse caso, os webhooks precisam ser atualizados.
+
+### 5.4. Configurar o Telegram
+
+1. Acesse o Telegram.
+2. Converse com o BotFather.
+3. Crie um bot utilizando `/newbot`.
+4. Copie o token disponibilizado.
+5. Configure as credenciais do Telegram no n8n.
+6. Utilize a URL HTTPS disponibilizada pelo ngrok para integrar o webhook.
+
+**Segurança:** mantenha tokens, credenciais e chaves de API fora dos arquivos versionados no GitHub.
+
+---
+
+## 6. Estrutura do projeto
+
+```text
+scada_project/
+│
+├── agent_llama/
+│   └── agente_tutorial.ipynb
+│
+├── docs/
+│   ├── papers/
+│   ├── figures/
+│   │   ├── logo-vale.png
+│   │   ├── logo-ufrn-ceres.png
+│   │   ├── scada-synoptic.png
+│   │   └── multiagent-architecture.png
+│   └── Palestra_Sistemas_Generativos.pdf
+│
+├── scada_simulation/
+│   ├── static/
+│   ├── app.py
+│   ├── criar_banco.sql
+│   ├── db.py
+│   ├── documet.ipynb
+│   ├── openapi.json
+│   ├── plant.py
+│   ├── README.md
+│   ├── requirements.txt
+│   ├── schema.sql
+│   └── simulador.py
+│
+├── .gitignore
+└── README.md
+```
+
+A estrutura apresenta os principais diretórios do projeto, incluindo os notebooks didáticos, os materiais de referência, os recursos visuais e a implementação do ambiente de simulação industrial.
+
+---
+
+## 7. Resultados esperados
+
+Ao final do workshop, os participantes deverão compreender e experimentar a construção de uma arquitetura multiagente aplicada à indústria.
+
+Entre os resultados esperados estão:
+
+- Um ambiente industrial simulado integrado a uma API.
+- Um workflow de orquestração desenvolvido no n8n.
+- Agentes especializados para diferentes funcionalidades industriais.
+- Integração com um modelo de linguagem executado localmente.
+- Consulta contextualizada a documentos técnicos utilizando RAG.
+- Comunicação entre o sistema e operadores por meio do Telegram.
+- Execução de rotinas automatizadas de monitoramento.
+
+### Considerações sobre segurança operacional
+
+O ambiente desenvolvido possui finalidade didática e experimental.
+
+As respostas geradas pelos agentes devem ser consideradas informações de apoio à decisão, não substituindo os sistemas de controle industrial, os procedimentos operacionais ou a avaliação dos profissionais responsáveis.
+
+A execução de comandos que possam alterar o processo industrial deve depender de autorização explícita do operador e de mecanismos de validação apropriados.
+
+---
+
+## 8. Referências e materiais complementares
+
+### Engenharia de Prompt
+
+1. [Prompt Engineering Overview – Anthropic](https://platform.claude.com/docs/pt-BR/build-with-claude/prompt-engineering/overview)
+
+2. [Claude Prompting Best Practices – Anthropic](https://platform.claude.com/docs/pt-BR/build-with-claude/prompt-engineering/claude-prompting-best-practices)
+
+3. [Best Practices for Prompt Engineering – Claude](https://claude.com/resources/articles/best-practices-for-prompt-engineering)
+
+### Documentação das tecnologias
+
+- [n8n Documentation](https://docs.n8n.io/)
+- [Ollama Documentation](https://docs.ollama.com/)
+- [Telegram Bot API](https://core.telegram.org/bots/api)
+- [ngrok Documentation](https://ngrok.com/docs/)
+- [FastAPI Documentation](https://fastapi.tiangolo.com/)
+
+# 📄 License
+
+This project is licensed under the [MIT License](LICENSE) – © 2026.
+
+

@@ -5,7 +5,7 @@ import time
 
 import pymysql
 
-import db
+import db as db
 from plant import Plant
 
 TICK_S = float(os.getenv("TICK_S", "1.0"))               # passo da simulação (s)
