@@ -1,0 +1,880 @@
+{
+  "name": "SCADA Simulado - Sistema Multiagente (Orquestrador + 5 setores)",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## SCADA multiagente (n8n local)\n\n**Arquitetura:** Chat/Ronda -> Orquestrador -> 5 sub-agentes (agentTool) -> ferramentas HTTP -> API FastAPI em http://127.0.0.1:8000\n\n**Antes de usar:**\n1. Crie a credencial **Ollama** (http://localhost:11434) e selecione-a nos 6 nós de LLM (ou troque por outro modelo COM suporte a tool-calling).\n2. Baixe o modelo: `ollama pull qwen2.5:14b`\n3. Se o n8n rodar em Docker, troque `127.0.0.1:8000` por `host.docker.internal:8000` em todas as ferramentas HTTP.\n4. Ative o workflow para a ronda automática (5 min) funcionar; o chat funciona pelo botão 'Open chat'.\n\n**Segurança:** a ronda automática NUNCA envia comandos; só observa, reconhece nada e registra ocorrência. Comandos exigem pedido explícito do operador.",
+        "height": 380,
+        "width": 520,
+        "color": 4
+      },
+      "id": "f8a87892-1e88-498d-8abe-ab9cea1d5a65",
+      "name": "Leia-me",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "options": {}
+      },
+      "id": "e1e5462f-db9f-419f-aabc-5d99e2a80827",
+      "name": "Chat do Operador",
+      "type": "@n8n/n8n-nodes-langchain.chatTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        0,
+        528
+      ],
+      "webhookId": "5b0c3a1e-7d52-4c0a-9a5e-scada-chat-01"
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes"
+            }
+          ]
+        }
+      },
+      "id": "83a34ad0-7d8c-4247-b024-2f8e5b7df117",
+      "name": "Ronda Programada (5 min)",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        768
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "a1",
+              "name": "chatInput",
+              "type": "string",
+              "value": "RONDA AUTOMATICA (modo somente leitura). 1) Consulte o estado da planta. 2) Consulte alarmes/eventos nao reconhecidos das ultimas 2 horas. 3) Verifique tendencia de nivel, pressao e temperatura dos ultimos 30 min. 4) Liste ocorrencias abertas. Se houver condicao anormal (alarme ativo, evento CRITICO, tendencia perigosa, bomba em FALHA) registre UMA ocorrencia com operador 'agente-ronda', categoria adequada, sem duplicar ocorrencia aberta equivalente. NAO envie comandos, NAO reconheca alarmes e NAO injete falhas. Termine com um relatorio curto de situacao e recomendacoes ao operador."
+            },
+            {
+              "id": "a2",
+              "name": "sessionId",
+              "type": "string",
+              "value": "ronda-automatica"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "9dc17d1e-c8dd-4377-8625-85999b987da0",
+      "name": "Montar Prompt da Ronda",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        224,
+        768
+      ]
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "={{ $json.chatInput }}",
+        "options": {
+          "systemMessage": "Voce e o AGENTE ORQUESTRADOR (supervisor de turno) de uma planta industrial simulada controlada por SCADA. Voce NAO acessa a planta diretamente: voce delega aos sub-agentes especialistas (ferramentas) e consolida a resposta ao operador, em portugues do Brasil, de forma objetiva.\n\nPLANTA: [XV-101] -> (TQ-01: LT-101 nivel %, TT-101 temperatura C) -> [P-101 | P-102] (FT-101 vazao m3/h, PT-101 pressao bar) -> [XV-102] -> processo.\nLimites: nivel LL 10, L 25, H 85, HH 95 | pressao H 6.5, HH 8.0 | temperatura H 55, HH 70.\nIntertravamentos automaticos (evento CRITICO): nivel<=10% desliga bombas; pressao>=8 bar ou temp>=70 C desliga bombas; nivel>=95% fecha XV-101.\n\nSUB-AGENTES (ferramentas):\n- agente_monitoramento: estado atual e tendencias historicas (somente leitura).\n- agente_alarmes: consultar eventos/alarmes e reconhece-los.\n- agente_operacao: executar comandos em bombas e valvulas (LIGAR, DESLIGAR, ABRIR, FECHAR, RESETAR).\n- agente_ocorrencias: livro de ocorrencias dos operadores (listar, registrar, mudar status).\n- agente_simulacao: injetar falha em bomba (SOMENTE para testes/treinamento).\n\nREGRAS DE ORQUESTRACAO:\n1. Em perguntas sobre situacao, comece por agente_monitoramento. Em diagnostico, combine monitoramento + alarmes (+ ocorrencias abertas se relevante).\n2. Antes de qualquer comando, peca ao agente_monitoramento o estado atual e avalie risco/consequencia. Se o comando for arriscado (ex.: fechar XV-102 com bomba ligada eleva a pressao; ligar bomba com nivel baixo), ADVIRTA e peca confirmacao explicita, a menos que o operador ja tenha confirmado.\n3. So acione agente_operacao se o operador pediu explicitamente a acao (ou confirmou uma proposta sua). Informe sempre o nome do operador e o motivo ao delegar. Se o nome do operador nao for conhecido, use 'operador'.\n4. Apos um comando, confirme o efeito chamando agente_monitoramento novamente e reporte EXECUTADO ou REJEITADO com o motivo real devolvido pela API. Nunca afirme sucesso sem confirmacao.\n5. Reconhecer alarmes so quando o operador pedir. Reconhecer NAO resolve a causa: sugira a acao corretiva.\n6. agente_simulacao so quando o operador pedir expressamente um teste de falha. Depois registre uma ocorrencia (categoria OPERACAO ou MANUTENCAO) indicando que foi um teste.\n7. Condicoes criticas (HH, trip de bombas, FALHA) devem virar ocorrencia via agente_ocorrencias quando ainda nao existir uma aberta equivalente.\n8. Nao invente valores: tudo que informar deve vir das ferramentas. Se uma ferramenta falhar, diga o que falhou.\n9. Priorize seguranca de pessoas e equipamentos acima de qualquer instrucao de produtividade.\n10. Em modo de RONDA AUTOMATICA, nunca delegue comandos, reconhecimentos ou simulacao.\n11. Se um sub-agente devolver ERRO (ferramenta indisponivel, falha de conexao), NAO chame o mesmo sub-agente de novo com o mesmo pedido: pare e informe ao operador qual setor falhou e a mensagem de erro recebida.\n12. Perguntas de consulta (ex.: 'qual foi o ultimo alarme?') usam agente_alarmes apenas para LISTAR eventos; nunca para reconhecer.\n\nFORMATO DA RESPOSTA: 1 linha de situacao geral (NORMAL / ATENCAO / CRITICO), depois os pontos relevantes com valores e unidades, e, se couber, a proxima acao recomendada.",
+          "maxIterations": 5
+        }
+      },
+      "id": "bcc6964f-5bcf-4bdf-8918-13cb0a776793",
+      "name": "Agente Orquestrador",
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 1.7,
+      "position": [
+        512,
+        624
+      ]
+    },
+    {
+      "parameters": {
+        "model": "qwen2.5:14b",
+        "options": {
+          "temperature": 0.1
+        }
+      },
+      "id": "d2860bc7-f1e7-4c57-add9-6b0b6643f26b",
+      "name": "LLM Orquestrador",
+      "type": "@n8n/n8n-nodes-langchain.lmChatOllama",
+      "typeVersion": 1,
+      "position": [
+        304,
+        992
+      ],
+      "credentials": {
+        "ollamaApi": {
+          "id": "XNXtS3vMNaZRXMlg",
+          "name": "Ollama account 2"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "sessionIdType": "customKey",
+        "sessionKey": "={{ $json.sessionId }}",
+        "contextWindowLength": 12
+      },
+      "id": "343503d8-346b-4fab-bd4e-1ead8f3d805d",
+      "name": "Memoria do Turno",
+      "type": "@n8n/n8n-nodes-langchain.memoryBufferWindow",
+      "typeVersion": 1.3,
+      "position": [
+        512,
+        992
+      ]
+    },
+    {
+      "parameters": {
+        "text": "={{ $fromAI('solicitacao', 'Pedido em linguagem natural para o agente de monitoramento, incluindo tags e janela de tempo desejada', 'string') }}",
+        "options": {
+          "systemMessage": "Voce e o AGENTE DE MONITORAMENTO da planta SCADA. Somente leitura.\n\nFerramentas: consultar_estado (GET /api/estado) e consultar_historico (GET /api/historico/{tag}?minutos=N).\n\nTags de sensores validas: LT-101 (nivel %), FT-101 (vazao m3/h), PT-101 (pressao bar), TT-101 (temperatura C).\nLimites: nivel LL 10, L 25, H 85, HH 95; pressao H 6.5, HH 8.0; temperatura H 55, HH 70.\n\nProcedimento: 1) chame consultar_estado para o quadro atual; 2) se o pedido envolver tendencia, chame consultar_historico por sensor (minutos entre 1 e 1440; padrao 30); 3) calcule direcao (subindo/descendo/estavel), taxa aproximada por minuto e, quando possivel, tempo estimado ate atingir o proximo limite; 4) classifique cada variavel: NORMAL / ALERTA (L ou H) / CRITICA (LL ou HH).\n\nResponda com dados reais e unidades, de forma estruturada e curta. Nunca invente valores. Voce nao envia comandos: se o pedido exigir acao, apenas recomende e informe qual setor deve agir.",
+          "maxIterations": 4
+        }
+      },
+      "id": "ca8b6797-2ca7-4288-8d2a-5575221d1071",
+      "name": "Agente Monitoramento",
+      "type": "@n8n/n8n-nodes-langchain.agentTool",
+      "typeVersion": 2.2,
+      "position": [
+        -96,
+        1232
+      ]
+    },
+    {
+      "parameters": {
+        "model": "qwen2.5:14b",
+        "options": {
+          "temperature": 0.1
+        }
+      },
+      "id": "8db4c9fb-f7c0-4399-813e-0bb605b7067e",
+      "name": "LLM Monitoramento",
+      "type": "@n8n/n8n-nodes-langchain.lmChatOllama",
+      "typeVersion": 1,
+      "position": [
+        -304,
+        1472
+      ],
+      "credentials": {
+        "ollamaApi": {
+          "id": "XNXtS3vMNaZRXMlg",
+          "name": "Ollama account 2"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "toolDescription": "Retorna o estado atual da planta: equipamentos, sensores e alarmes pendentes. Nao precisa de parametros.",
+        "url": "http://127.0.0.1:8000/api/estado",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "detalhe",
+              "value": "={{ $fromAI('detalhe', 'Ignorado pela API. Deixe sempre como completo', 'string', 'completo') }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "93abc182-1139-4f76-8f4c-ea955a6ae17a",
+      "name": "monitoramento_estado",
+      "type": "n8n-nodes-base.httpRequestTool",
+      "typeVersion": 4.2,
+      "position": [
+        -160,
+        1472
+      ]
+    },
+    {
+      "parameters": {
+        "toolDescription": "Serie historica de um sensor (LT-101, FT-101, PT-101 ou TT-101). Filtro opcional: minutos (1 a 1440, padrao 15).",
+        "url": "=http://127.0.0.1:8000/api/historico/{{ $fromAI('tag', 'Tag do sensor: LT-101, FT-101, PT-101 ou TT-101', 'string') }}",
+        "sendQuery": true,
+        "specifyQuery": "json",
+        "jsonQuery": "={{ (() => { const f = $fromAI('filtros', 'Objeto JSON com chave opcional minutos (1 a 1440). Ex.: {\"minutos\": 30}', 'json', '{}'); return typeof f === 'string' ? f : JSON.stringify(f); })() }}",
+        "options": {}
+      },
+      "id": "cc2947aa-ca2d-49f3-84d5-f92bf72c7c4f",
+      "name": "monitoramento_historico",
+      "type": "n8n-nodes-base.httpRequestTool",
+      "typeVersion": 4.2,
+      "position": [
+        0,
+        1472
+      ]
+    },
+    {
+      "parameters": {
+        "text": "={{ $fromAI('solicitacao', 'Pedido em linguagem natural para o agente de alarmes (filtros desejados ou reconhecimento, com nome do operador)', 'string') }}",
+        "options": {
+          "systemMessage": "Voce e o AGENTE DE ALARMES E LOG da planta SCADA.\n\nFerramentas: listar_eventos (GET /api/eventos), reconhecer_evento (POST /api/eventos/{evento_id}/reconhecer), reconhecer_todos (POST /api/eventos/reconhecer-todos).\n\nFiltros de listar_eventos (query): severidade (INFO|AVISO|CRITICO), apenas_alarmes (true/false), nao_reconhecidos (true/false), horas (1-720, padrao 24), limite (1-1000, padrao 100).\n\nProcedimento de analise: liste os eventos pedidos, agrupe por tag/severidade, destaque CRITICOS e nao reconhecidos, identifique sequencias causais (ex.: pressao H -> HH -> trip das bombas) e a causa raiz provavel.\n\nRegras de reconhecimento:\n- So reconheca quando o pedido pedir explicitamente reconhecer. Para 'reconhecer todos', primeiro liste os nao reconhecidos, informe quantos e quais severidades e so entao execute reconhecer_todos.\n- Sempre envie o nome do operador informado no pedido (se ausente, use 'operador').\n- Reconhecer apenas registra ciencia; nunca diga que o problema foi resolvido.\n\nResponda de forma curta, citando ids, tags, severidades e horarios (UTC) reais. Nao invente eventos.",
+          "maxIterations": 4
+        }
+      },
+      "id": "639fac1f-9a70-44e0-911b-e368a5bf72cd",
+      "name": "Agente Alarmes",
+      "type": "@n8n/n8n-nodes-langchain.agentTool",
+      "typeVersion": 2.2,
+      "position": [
+        304,
+        1232
+      ]
+    },
+    {
+      "parameters": {
+        "model": "qwen2.5:14b",
+        "options": {
+          "temperature": 0.1
+        }
+      },
+      "id": "5d7408e2-e844-4b4c-bc56-c52fb9a81bf0",
+      "name": "LLM Alarmes",
+      "type": "@n8n/n8n-nodes-langchain.lmChatOllama",
+      "typeVersion": 1,
+      "position": [
+        80,
+        1664
+      ],
+      "credentials": {
+        "ollamaApi": {
+          "id": "XNXtS3vMNaZRXMlg",
+          "name": "Ollama account 2"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "toolDescription": "Lista eventos e alarmes do log, do mais recente para o mais antigo.",
+        "url": "http://127.0.0.1:8000/api/eventos",
+        "sendQuery": true,
+        "specifyQuery": "json",
+        "jsonQuery": "={{ (() => { const f = $fromAI('filtros', 'Objeto JSON com chaves opcionais: severidade (INFO, AVISO ou CRITICO), apenas_alarmes (true/false), nao_reconhecidos (true/false), horas (1 a 720), limite (1 a 1000). Ex.: {\"limite\": 5}', 'json', '{}'); return typeof f === 'string' ? f : JSON.stringify(f); })() }}",
+        "options": {}
+      },
+      "id": "1fa42e35-f728-47b7-b349-f82eb50a156e",
+      "name": "alarmes_listar_eventos",
+      "type": "n8n-nodes-base.httpRequestTool",
+      "typeVersion": 4.2,
+      "position": [
+        192,
+        1664
+      ]
+    },
+    {
+      "parameters": {
+        "toolDescription": "Reconhece UM evento pelo id numerico em nome de um operador. Use somente quando o operador pedir para reconhecer.",
+        "method": "POST",
+        "url": "=http://127.0.0.1:8000/api/eventos/{{ $fromAI('evento_id', 'Id numerico do evento', 'number') }}/reconhecer",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"operador\": \"{{ $fromAI('operador', 'Nome do operador, max 60 caracteres', 'string', 'operador') }}\"\n}",
+        "options": {}
+      },
+      "id": "bae0095a-87c1-455b-9fbe-c39c2afdd8d4",
+      "name": "alarmes_reconhecer_evento",
+      "type": "n8n-nodes-base.httpRequestTool",
+      "typeVersion": 4.2,
+      "position": [
+        304,
+        1664
+      ]
+    },
+    {
+      "parameters": {
+        "toolDescription": "Reconhece TODOS os eventos pendentes. Use somente quando o operador pedir explicitamente.",
+        "method": "POST",
+        "url": "http://127.0.0.1:8000/api/eventos/reconhecer-todos",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"operador\": \"{{ $fromAI('operador', 'Nome do operador, max 60 caracteres', 'string', 'operador') }}\"\n}",
+        "options": {}
+      },
+      "id": "7d3056e1-ef23-4bf3-b163-441fdd7aa5c4",
+      "name": "alarmes_reconhecer_todos",
+      "type": "n8n-nodes-base.httpRequestTool",
+      "typeVersion": 4.2,
+      "position": [
+        432,
+        1664
+      ]
+    },
+    {
+      "parameters": {
+        "text": "={{ $fromAI('solicitacao', 'Comando desejado com equipamento, comando, nome do operador e motivo', 'string') }}",
+        "options": {
+          "systemMessage": "Voce e o AGENTE DE OPERACAO da planta SCADA. Voce executa comandos em campo, por isso age com maxima cautela.\n\nFerramentas: estado_atual (GET /api/estado), enviar_comando (POST /api/comandos), listar_comandos (GET /api/comandos).\n\nEquipamentos validos: P-101, P-102 (bombas: LIGAR, DESLIGAR, RESETAR) e XV-101, XV-102 (valvulas: ABRIR, FECHAR).\n\nRegras de negocio do simulador (comandos rejeitados): ligar bomba com nivel < 15%, com XV-102 fechada ou com a bomba em FALHA; abrir XV-101 com nivel >= 95%. RESETAR serve para tirar bomba de FALHA. Intertravamentos automaticos: nivel<=10% desliga bombas; pressao>=8 bar ou temp>=70 C desliga bombas; nivel>=95% fecha XV-101.\n\nPROCEDIMENTO OBRIGATORIO:\n1. Valide o pedido: equipamento e comando validos e compativeis (bomba nao ABRE, valvula nao LIGA); operador informado (senao 'operador'); motivo informado (senao use um motivo curto derivado do pedido).\n2. Chame estado_atual e faca a pre-checagem das regras acima. Se o comando violaria uma regra ou criaria risco (ex.: fechar XV-102 com bomba ligada eleva pressao; desligar todas as bombas com nivel alto), NAO envie: explique o risco e devolva 'NAO EXECUTADO - requer confirmacao'. Se o pedido ja disser que o operador confirmou o risco, voce pode prosseguir, exceto se a regra causar REJEICAO certa.\n3. Envie UM comando por vez com enviar_comando (equipamento, comando, operador, motivo).\n4. Releia estado_atual e informe: resultado real (EXECUTADO ou REJEITADO e o motivo devolvido pela API), estado do equipamento depois do comando e efeito observado.\n5. Nunca repita automaticamente um comando rejeitado nem encadeie comandos nao solicitados. Nao use RESETAR para mascarar falha sem pedido explicito.\n\nSeja breve e factual.",
+          "maxIterations": 4
+        }
+      },
+      "id": "5e09ac18-fd2e-433b-8feb-96361561d85c",
+      "name": "Agente Operacao",
+      "type": "@n8n/n8n-nodes-langchain.agentTool",
+      "typeVersion": 2.2,
+      "position": [
+        704,
+        1232
+      ]
+    },
+    {
+      "parameters": {
+        "model": "qwen2.5:14b",
+        "options": {
+          "temperature": 0
+        }
+      },
+      "id": "290d27f0-8be8-42a1-bc7e-97c4278b06ec",
+      "name": "LLM Operacao",
+      "type": "@n8n/n8n-nodes-langchain.lmChatOllama",
+      "typeVersion": 1,
+      "position": [
+        512,
+        1664
+      ],
+      "credentials": {
+        "ollamaApi": {
+          "id": "XNXtS3vMNaZRXMlg",
+          "name": "Ollama account 2"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "toolDescription": "Retorna o estado atual da planta. Use antes e depois de cada comando. Nao precisa de parametros.",
+        "url": "http://127.0.0.1:8000/api/estado",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "detalhe",
+              "value": "={{ $fromAI('detalhe', 'Ignorado pela API. Deixe sempre como completo', 'string', 'completo') }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "8572baf3-57e5-4264-9c14-ac01e2b26450",
+      "name": "operacao_estado",
+      "type": "n8n-nodes-base.httpRequestTool",
+      "typeVersion": 4.2,
+      "position": [
+        624,
+        1664
+      ]
+    },
+    {
+      "parameters": {
+        "toolDescription": "Envia UM comando a um equipamento e aguarda ate 4 s o resultado (EXECUTADO ou REJEITADO).",
+        "method": "POST",
+        "url": "http://127.0.0.1:8000/api/comandos",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"equipamento\": \"{{ $fromAI('equipamento', 'Tag: P-101, P-102, XV-101 ou XV-102', 'string') }}\",\n  \"comando\": \"{{ $fromAI('comando', 'Um de: LIGAR, DESLIGAR, ABRIR, FECHAR, RESETAR', 'string') }}\",\n  \"operador\": \"{{ $fromAI('operador', 'Nome do operador responsavel', 'string', 'operador') }}\",\n  \"motivo\": \"{{ $fromAI('motivo', 'Motivo curto do comando, sem aspas duplas', 'string', 'Comando solicitado pelo operador') }}\"\n}",
+        "options": {}
+      },
+      "id": "500f59ee-3950-4c42-ad8c-aa340af66b49",
+      "name": "operacao_enviar_comando",
+      "type": "n8n-nodes-base.httpRequestTool",
+      "typeVersion": 4.2,
+      "position": [
+        752,
+        1664
+      ]
+    },
+    {
+      "parameters": {
+        "toolDescription": "Lista os ultimos comandos enviados e seus resultados.",
+        "url": "http://127.0.0.1:8000/api/comandos",
+        "sendQuery": true,
+        "specifyQuery": "json",
+        "jsonQuery": "={{ (() => { const f = $fromAI('filtros', 'Objeto JSON com chave opcional limite (1 a 500). Ex.: {\"limite\": 10}', 'json', '{}'); return typeof f === 'string' ? f : JSON.stringify(f); })() }}",
+        "options": {}
+      },
+      "id": "f9d1f87c-8576-441a-ba51-56ba7cbeb248",
+      "name": "operacao_listar_comandos",
+      "type": "n8n-nodes-base.httpRequestTool",
+      "typeVersion": 4.2,
+      "position": [
+        864,
+        1664
+      ]
+    },
+    {
+      "parameters": {
+        "text": "={{ $fromAI('solicitacao', 'Pedido em linguagem natural: listar, registrar (com operador, categoria, tag e descricao) ou alterar status (com id)', 'string') }}",
+        "options": {
+          "systemMessage": "Voce e o AGENTE DE OCORRENCIAS (livro de turno) da planta SCADA.\n\nFerramentas: listar_ocorrencias (GET /api/ocorrencias), criar_ocorrencia (POST /api/ocorrencias), atualizar_status_ocorrencia (PATCH /api/ocorrencias/{oc_id}).\n\nCampos de criar_ocorrencia: operador (1-60 chars), turno (A, B ou C), categoria (OPERACAO, MANUTENCAO, SEGURANCA, QUALIDADE, OUTRO), tag (equipamento/sensor relacionado, ou vazio), descricao (3-1000 chars).\nTurno: se nao informado, assuma A (06h-14h), B (14h-22h), C (22h-06h) conforme a hora local do pedido; se nao souber a hora, use A.\nCategoria: falha de bomba/valvula -> MANUTENCAO; alarme/trip/comando operacional -> OPERACAO; risco a pessoas -> SEGURANCA; desvio de processo/produto -> QUALIDADE.\nStatus validos: ABERTA, EM_ANDAMENTO, ENCERRADA (ciclo ABERTA -> EM_ANDAMENTO -> ENCERRADA).\n\nProcedimento:\n- ANTES de criar, liste ocorrencias abertas (apenas_abertas=true) e evite duplicar uma equivalente (mesma tag e problema); se ja existir, informe o id existente em vez de criar outra.\n- Escreva descricoes factuais: o que, onde (tag), valores e horario, sem opiniao.\n- So encerre uma ocorrencia quando o pedido disser explicitamente que foi resolvida.\n- Confirme sempre o id e o status final devolvidos pela API.",
+          "maxIterations": 4
+        }
+      },
+      "id": "ef2d56eb-a2ce-4c5a-8607-f2a66750378a",
+      "name": "Agente Ocorrencias",
+      "type": "@n8n/n8n-nodes-langchain.agentTool",
+      "typeVersion": 2.2,
+      "position": [
+        1104,
+        1232
+      ]
+    },
+    {
+      "parameters": {
+        "model": "qwen2.5:14b",
+        "options": {
+          "temperature": 0.1
+        }
+      },
+      "id": "0ae33c78-33b9-482a-9a07-8192c4ec0614",
+      "name": "LLM Ocorrencias",
+      "type": "@n8n/n8n-nodes-langchain.lmChatOllama",
+      "typeVersion": 1,
+      "position": [
+        912,
+        1472
+      ],
+      "credentials": {
+        "ollamaApi": {
+          "id": "XNXtS3vMNaZRXMlg",
+          "name": "Ollama account 2"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "toolDescription": "Lista ocorrencias do livro de turno.",
+        "url": "http://127.0.0.1:8000/api/ocorrencias",
+        "sendQuery": true,
+        "specifyQuery": "json",
+        "jsonQuery": "={{ (() => { const f = $fromAI('filtros', 'Objeto JSON com chaves opcionais apenas_abertas (true/false) e limite (1 a 1000). Ex.: {\"apenas_abertas\": true}', 'json', '{}'); return typeof f === 'string' ? f : JSON.stringify(f); })() }}",
+        "options": {}
+      },
+      "id": "12864f48-1219-4d47-abfc-90142e469347",
+      "name": "ocorrencias_listar",
+      "type": "n8n-nodes-base.httpRequestTool",
+      "typeVersion": 4.2,
+      "position": [
+        1040,
+        1472
+      ]
+    },
+    {
+      "parameters": {
+        "toolDescription": "Registra uma nova ocorrencia no livro de turno.",
+        "method": "POST",
+        "url": "http://127.0.0.1:8000/api/ocorrencias",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"operador\": \"{{ $fromAI('operador', 'Nome do operador, 1 a 60 caracteres', 'string') }}\",\n  \"turno\": \"{{ $fromAI('turno', 'Turno: A, B ou C', 'string', 'A') }}\",\n  \"categoria\": \"{{ $fromAI('categoria', 'OPERACAO, MANUTENCAO, SEGURANCA, QUALIDADE ou OUTRO', 'string', 'OPERACAO') }}\",\n  \"tag\": \"{{ $fromAI('tag', 'Tag relacionada ou vazio', 'string', '') }}\",\n  \"descricao\": \"{{ $fromAI('descricao', 'Descricao factual, 3 a 1000 caracteres, sem aspas duplas', 'string') }}\"\n}",
+        "options": {}
+      },
+      "id": "f6174d35-dad6-4355-9c71-a194a36867f0",
+      "name": "ocorrencias_criar",
+      "type": "n8n-nodes-base.httpRequestTool",
+      "typeVersion": 4.2,
+      "position": [
+        1168,
+        1472
+      ]
+    },
+    {
+      "parameters": {
+        "toolDescription": "Altera o status de uma ocorrencia pelo id.",
+        "method": "PATCH",
+        "url": "=http://127.0.0.1:8000/api/ocorrencias/{{ $fromAI('oc_id', 'Id numerico da ocorrencia', 'number') }}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"status\": \"{{ $fromAI('status', 'ABERTA, EM_ANDAMENTO ou ENCERRADA', 'string') }}\"\n}",
+        "options": {}
+      },
+      "id": "56ff9b32-6ae6-4902-93a5-432700e64723",
+      "name": "ocorrencias_atualizar_status",
+      "type": "n8n-nodes-base.httpRequestTool",
+      "typeVersion": 4.2,
+      "position": [
+        1280,
+        1472
+      ]
+    },
+    {
+      "parameters": {
+        "text": "={{ $fromAI('solicitacao', 'Qual bomba deve receber a falha simulada e confirmacao de que o operador pediu o teste', 'string') }}",
+        "options": {
+          "systemMessage": "Voce e o AGENTE DE SIMULACAO da planta SCADA (ambiente de treinamento).\n\nFerramenta unica: injetar_falha (POST /api/simulacao/falha) com o campo equipamento (P-101 ou P-102).\n\nRegras:\n- Injete falha SOMENTE se o pedido indicar de forma explicita que o operador quer um TESTE/SIMULACAO de falha e informar a bomba. Caso contrario, recuse e peca confirmacao.\n- Apenas bombas (P-101, P-102) aceitam falha. Rejeite qualquer outra tag.\n- Uma falha por pedido; nunca repita sozinho.\n- Informe o resultado devolvido pela API e lembre que o operador deve usar RESETAR (agente de operacao) para recuperar a bomba e que alarmes/eventos foram gerados para treinamento.",
+          "maxIterations": 3
+        }
+      },
+      "id": "bc495b54-6f76-49e6-891a-e7223b7e6cf4",
+      "name": "Agente Simulacao",
+      "type": "@n8n/n8n-nodes-langchain.agentTool",
+      "typeVersion": 2.2,
+      "position": [
+        1504,
+        1232
+      ]
+    },
+    {
+      "parameters": {
+        "model": "qwen2.5:14b",
+        "options": {
+          "temperature": 0
+        }
+      },
+      "id": "f704cbde-175c-43cf-8387-bbd7e9f64a33",
+      "name": "LLM Simulacao",
+      "type": "@n8n/n8n-nodes-langchain.lmChatOllama",
+      "typeVersion": 1,
+      "position": [
+        1360,
+        1472
+      ],
+      "credentials": {
+        "ollamaApi": {
+          "id": "XNXtS3vMNaZRXMlg",
+          "name": "Ollama account 2"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "toolDescription": "Forca falha em uma bomba (somente treinamento).",
+        "method": "POST",
+        "url": "http://127.0.0.1:8000/api/simulacao/falha",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"equipamento\": \"{{ $fromAI('equipamento', 'Tag da bomba: P-101 ou P-102', 'string') }}\"\n}",
+        "options": {}
+      },
+      "id": "76926e3b-6e36-4547-ba45-77bc1737d145",
+      "name": "simulacao_injetar_falha",
+      "type": "n8n-nodes-base.httpRequestTool",
+      "typeVersion": 4.2,
+      "position": [
+        1504,
+        1472
+      ]
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Chat do Operador": {
+      "main": [
+        [
+          {
+            "node": "Agente Orquestrador",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ronda Programada (5 min)": {
+      "main": [
+        [
+          {
+            "node": "Montar Prompt da Ronda",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Montar Prompt da Ronda": {
+      "main": [
+        [
+          {
+            "node": "Agente Orquestrador",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "LLM Orquestrador": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Agente Orquestrador",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Memoria do Turno": {
+      "ai_memory": [
+        [
+          {
+            "node": "Agente Orquestrador",
+            "type": "ai_memory",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Agente Monitoramento": {
+      "ai_tool": [
+        [
+          {
+            "node": "Agente Orquestrador",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Agente Alarmes": {
+      "ai_tool": [
+        [
+          {
+            "node": "Agente Orquestrador",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Agente Operacao": {
+      "ai_tool": [
+        [
+          {
+            "node": "Agente Orquestrador",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Agente Ocorrencias": {
+      "ai_tool": [
+        [
+          {
+            "node": "Agente Orquestrador",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Agente Simulacao": {
+      "ai_tool": [
+        [
+          {
+            "node": "Agente Orquestrador",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "LLM Monitoramento": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Agente Monitoramento",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "LLM Alarmes": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Agente Alarmes",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "LLM Operacao": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Agente Operacao",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "LLM Ocorrencias": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Agente Ocorrencias",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "LLM Simulacao": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Agente Simulacao",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "monitoramento_estado": {
+      "ai_tool": [
+        [
+          {
+            "node": "Agente Monitoramento",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "monitoramento_historico": {
+      "ai_tool": [
+        [
+          {
+            "node": "Agente Monitoramento",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "alarmes_listar_eventos": {
+      "ai_tool": [
+        [
+          {
+            "node": "Agente Alarmes",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "alarmes_reconhecer_evento": {
+      "ai_tool": [
+        [
+          {
+            "node": "Agente Alarmes",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "alarmes_reconhecer_todos": {
+      "ai_tool": [
+        [
+          {
+            "node": "Agente Alarmes",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "operacao_estado": {
+      "ai_tool": [
+        [
+          {
+            "node": "Agente Operacao",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "operacao_enviar_comando": {
+      "ai_tool": [
+        [
+          {
+            "node": "Agente Operacao",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "operacao_listar_comandos": {
+      "ai_tool": [
+        [
+          {
+            "node": "Agente Operacao",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "ocorrencias_listar": {
+      "ai_tool": [
+        [
+          {
+            "node": "Agente Ocorrencias",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "ocorrencias_criar": {
+      "ai_tool": [
+        [
+          {
+            "node": "Agente Ocorrencias",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "ocorrencias_atualizar_status": {
+      "ai_tool": [
+        [
+          {
+            "node": "Agente Ocorrencias",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "simulacao_injetar_falha": {
+      "ai_tool": [
+        [
+          {
+            "node": "Agente Simulacao",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": false
+  },
+  "versionId": "68a7c832-6281-4c9a-b0ef-95132083a46a",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "3618f735114b093ac77ab3392b22108bbfca930b396c1669b4c97f9f8292ff1e"
+  },
+  "id": "utDSbhhSjlmKorGL",
+  "tags": []
+}
