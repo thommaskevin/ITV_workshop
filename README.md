@@ -27,6 +27,7 @@
 **Professor Assistente | Departamento de Computação e Tecnologia (DCT)**
 
 Universidade Federal do Rio Grande do Norte (UFRN)
+
 Centro de Ensino Superior do Seridó (CERES) – Caicó/RN
 
 
